@@ -1,0 +1,891 @@
+<html lang="en"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Knoetix • Real-Time Sync</title>
+<!-- Favicon -->
+<link rel="icon" href="data:image/svg+xml,&lt;svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22&gt;&lt;rect width=%22100%22 height=%22100%22 rx=%2220%22 fill=%22%23000000%22/&gt;&lt;text x=%2250%22 y=%2250%22 font-family=%22monospace%22 font-weight=%22bold%22 font-size=%2260%22 fill=%22%2322d3ee%22 text-anchor=%22middle%22 dy=%2220%22&gt;K&lt;/text&gt;&lt;/svg&gt;">
+<!-- Scripts -->
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/lucide@latest"></script>
+<!-- MQTT Library -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js" type="text/javascript"></script>
+<!-- Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600&amp;family=Geist:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet">
+
+<!-- Three.js Background (Optimized) -->
+<script type="module">
+import Grid1Background from "https://cdn.jsdelivr.net/npm/threejs-components@0.0.16/build/backgrounds/grid1.cdn.min.js";
+
+window.bgInstance = null;
+
+window.addEventListener("DOMContentLoaded", () => {
+    const canvas = document.getElementById("webgl-canvas");
+    if(canvas) {
+        try {
+            const isMobile = window.innerWidth < 768;
+            
+            // OPTIMIZED CONFIGURATION
+            const bg = Grid1Background(canvas, {
+                colors: [0x22d3ee, 0x60a5fa, 0xc084fc],
+                minSize: isMobile ? 1.2 : 1,   // Larger grid = fewer lines
+                maxSize: isMobile ? 2 : 3,
+                speed: isMobile ? 0.3 : 1.2,   // Slow down significantly on mobile
+            });
+
+            window.bgInstance = bg;
+
+            if(bg && bg.renderer) {
+                // LOCK PIXEL RATIO TO 1 ON MOBILE
+                bg.renderer.setPixelRatio(isMobile ? 1 : Math.min(window.devicePixelRatio, 1.5));
+            }
+            if(bg && bg.camera) bg.camera.position.set(0, 0, 30);
+            
+        } catch(e) { console.log("BG Error", e); }
+    }
+});
+</script>
+
+<style>
+body { font-family: 'IBM Plex Mono', monospace; overscroll-behavior: none; }
+/* === ARCHITECTURE: COMMERCE ROOT SAFETY === */
+#commerce-root { transform: none !important; perspective: none !important; filter: none !important; }
+#fx-root { pointer-events: none !important; z-index: -10; will-change: transform, opacity; transform: translateZ(0); backface-visibility: hidden; transition: opacity 0.5s ease; }
+#webgl-canvas { pointer-events: none !important; }
+
+/* === SHOPIFY SANDBOX === */
+#shopify-sandbox { position: relative; isolation: isolate; z-index: 20; width: 100%; pointer-events: auto !important; }
+.shopify-buy-frame, .shopify-buy-frame iframe, .shopify-buy-modal-wrapper { z-index: 2147483647 !important; pointer-events: auto !important; }
+.shopify-buy__product { pointer-events: auto !important; }
+
+/* UTILITIES */
+.glass-panel { 
+    background: rgba(20, 20, 20, 0.6); 
+    backdrop-filter: blur(16px); 
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,0.15); 
+    box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1); 
+}
+
+/* Header/Footer Liquid Effect Specifics */
+header, footer {
+    /* Ensure canvas sits behind content */
+    isolation: isolate; 
+}
+.liquid-canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0.9;
+}
+
+/* === MOBILE OPTIMIZATION: REMOVE BLUR === */
+@media (max-width: 768px) {
+  .glass-panel, .glass-panel-sm {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #111 !important; /* Solid fallback */
+  }
+}
+
+.page-section { display: none; }
+.page-section.active { display: block; animation: fadeIn 0.3s ease-out; }
+.color-swatch { width: 22px; height: 22px; border-radius: 6px; cursor: pointer; border: 2px solid transparent; transition: all 0.2s; box-shadow: 0 0 5px rgba(0,0,0,0.2); flex-shrink: 0; }
+.color-swatch:hover { transform: scale(1.1); }
+.color-swatch.active { border-color: white; transform: scale(1.1); box-shadow: 0 0 10px rgba(255,255,255,0.4); z-index: 10; }
+.tool-btn { @apply w-10 h-10 flex items-center justify-center rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-all border border-transparent; }
+.tool-btn.active { @apply text-cyan-400 bg-cyan-950/40 border-cyan-500/30 shadow-[0_0_10px_rgba(34,211,238,0.15)]; }
+
+/* FIXED CANVAS STYLES */
+#canvas-container { touch-action: none; }
+#mesh-canvas { touch-action: none; user-select: none; -webkit-user-select: none; }
+
+@keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes cube-spin { 0% { transform: rotateX(0deg) rotateY(0deg); } 100% { transform: rotateX(360deg) rotateY(360deg); } }
+@keyframes dash-flow { to { stroke-dashoffset: -20; } }
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.4); } 70% { box-shadow: 0 0 0 10px rgba(34, 211, 238, 0); } 100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0); } }
+@keyframes conveyor-scroll { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+
+.scrollbar-hide::-webkit-scrollbar { display: none; }
+.custom-scrollbar::-webkit-scrollbar { width: 6px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: #111; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #444; }
+.font-geist { font-family: 'Geist', sans-serif !important; }
+.perspective-none { perspective: none !important; }
+.preserve-3d { transform-style: preserve-3d; }
+
+/* Slider */
+input[type=range] { -webkit-appearance: none; background: transparent; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 16px; width: 16px; border-radius: 50%; background: #22d3ee; cursor: pointer; margin-top: -6px; box-shadow: 0 0 10px rgba(34,211,238,0.5); border: 2px solid #1a1a1a; }
+input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 4px; cursor: pointer; background: #333; border-radius: 2px; }
+input[type=range]:focus { outline: none; }
+
+/* Custom Zoom Classes */
+.zoom-active { cursor: zoom-out !important; }
+.zoom-active img { cursor: zoom-out; }
+
+/* === IOS CRASH FIX: DISABLE NATIVE PINCH ZOOM === */
+#zoom-1, #zoom-2 {
+  touch-action: pan-y;
+}
+/* Prevent browser zoom gesture on images */
+#zoom-1 img, #zoom-2 img {
+  touch-action: none;
+}
+</style>
+<script>
+tailwind.config = {
+theme: { extend: {} },
+plugins: []
+};
+</script>
+</head>
+
+<body class="min-h-screen bg-[#080808] text-neutral-200 overflow-x-hidden selection:bg-cyan-500/30 selection:text-white">
+
+    <!-- FX ROOT (Pointer Events None) -->
+    <div id="fx-root" class="fixed inset-0 w-full h-full pointer-events-none -z-10 overflow-hidden transition-opacity duration-300" style="opacity: 1;">
+        <canvas id="webgl-canvas" class="absolute inset-0 w-full h-full opacity-80" style="display: block; pointer-events: none;"></canvas>
+        <div class="absolute inset-0 bg-gradient-to-b from-transparent via-[#080808]/5 to-[#080808]/40 pointer-events-none"></div>
+    </div>
+
+    <!-- COMMERCE ROOT -->
+    <div class="z-10 flex flex-col min-h-screen relative" id="commerce-root">
+        
+        <!-- Navigation -->
+        <!-- Added Liquid Canvas Background -->
+        <header class="sticky top-0 w-full z-50 border-x-0 border-t-0 border-b border-white/5 bg-[#0a0a0a]/30 backdrop-blur-md overflow-hidden relative">
+            <canvas id="header-canvas" class="liquid-canvas"></canvas>
+            <div class="flex h-14 max-w-6xl mx-auto px-6 items-center justify-between relative z-10">
+                <div class="flex-shrink-0 cursor-pointer" onclick="navigate('home')">
+                    <span class="font-mono text-lg font-semibold tracking-normal text-white hover:text-cyan-400 transition-colors duration-200 select-none">knoetix</span>
+                </div>
+                <nav class="hidden md:flex items-center gap-1">
+                    <button onclick="navigate('home')" id="nav-home" class="nav-btn transition-colors duration-200 text-xs font-medium rounded px-3 py-1.5 hover:text-white hover:bg-white/10 shadow-sm shadow-white/5 text-white">Home</button>
+                    <button onclick="navigate('merch')" id="nav-merch" class="nav-btn transition-colors duration-200 text-xs font-medium rounded px-3 py-1.5 hover:text-white hover:bg-white/10 text-neutral-400">Merch</button>
+                    <!-- <button onclick="navigate('digital')" id="nav-digital" class="nav-btn transition-colors duration-200 text-xs font-medium text-neutral-400 rounded px-3 py-1.5 hover:text-white hover:bg-white/10">Digital</button> -->
+                    <button onclick="navigate('paint')" id="nav-paint" class="nav-btn transition-colors duration-200 text-xs font-medium text-neutral-400 rounded px-3 py-1.5 hover:text-white hover:bg-white/10">Whiteboard</button>
+                </nav>
+                <div class="w-6 h-6 flex-shrink-0"></div>
+            </div>
+            <div class="md:hidden flex gap-4 bg-[#0a0a0a]/50 border-white/10 border-t py-3 justify-center relative z-10">
+                <button onclick="navigate('home')" class="text-[10px] uppercase text-neutral-300 tracking-wider">Home</button>
+                <button onclick="navigate('merch')" class="text-[10px] uppercase tracking-wider text-neutral-400">Merch</button>
+                <!-- <button onclick="navigate('digital')" class="text-[10px] uppercase tracking-wider text-neutral-400">Digital</button> -->
+                <button onclick="navigate('paint')" class="text-[10px] uppercase tracking-wider text-neutral-400">Whiteboard</button>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="flex-grow w-full max-w-7xl mr-auto ml-auto pt-6 pr-4 pb-12 pl-4">
+
+            <!-- HOME PAGE -->
+            <section id="home" class="page-section max-w-5xl mx-auto mt-10 active">
+                <div class="flex flex-col text-center mt-8 mb-24 items-center">
+                    <div class="cube-wrap cursor-pointer group select-none mb-16" onclick="navigate('merch')">
+                         <div class="relative w-24 h-24" style="perspective: 800px;">
+                            <div class="w-full h-full relative preserve-3d" style="transform-style: preserve-3d; animation: cube-spin 12s linear infinite;">
+                                <div class="absolute inset-0 border border-cyan-400/40 bg-cyan-900/20 rounded-sm shadow-[0_0_15px_rgba(34,211,238,0.2)]" style="transform: translateZ(48px);"></div>
+                                <div class="absolute inset-0 border border-cyan-400/40 bg-cyan-900/20 rounded-sm shadow-[0_0_15px_rgba(34,211,238,0.2)]" style="transform: rotateY(180deg) translateZ(48px);"></div>
+                                <div class="absolute inset-0 border border-cyan-400/40 bg-cyan-900/20 rounded-sm shadow-[0_0_15px_rgba(34,211,238,0.2)]" style="transform: rotateY(90deg) translateZ(48px);"></div>
+                                <div class="absolute inset-0 border border-cyan-400/40 bg-cyan-900/20 rounded-sm shadow-[0_0_15px_rgba(34,211,238,0.2)]" style="transform: rotateY(-90deg) translateZ(48px);"></div>
+                                <div class="absolute inset-0 border border-cyan-400/40 bg-cyan-900/20 rounded-sm shadow-[0_0_15px_rgba(34,211,238,0.2)]" style="transform: rotateX(90deg) translateZ(48px);"></div>
+                                <div class="absolute inset-0 border border-cyan-400/40 bg-cyan-900/20 rounded-sm shadow-[0_0_15px_rgba(34,211,238,0.2)]" style="transform: rotateX(-90deg) translateZ(48px);"></div>
+                                <div class="absolute inset-0 flex items-center justify-center" style="transform: translateZ(0);">
+                                    <span class="text-5xl font-semibold text-white select-none drop-shadow-[0_0_10px_rgba(255,255,255,0.5)]">K</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="text-sm font-light text-cyan-100 font-mono mb-3">Premium Apparel &amp; Digital Resources.</p>
+                    <div id="live-clock" class="text-cyan-300 font-mono text-xs tracking-widest mb-8 uppercase opacity-90 shadow-cyan-500/20">--</div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <!-- ANIMATED MERCH BOX START -->
+                    <!-- Changed to md:col-span-3 to center and fill width while Digital is hidden -->
+                    <div class="md:col-span-3 relative h-60 rounded-xl overflow-hidden border border-cyan-500/50 shadow-[0_0_40px_rgba(34,211,238,0.15)] group cursor-pointer bg-[#0c0c0c]" onclick="navigate('merch')">
+                        <div class="absolute inset-0 bg-[#080808]"></div>
+                        <!-- Futuristic Conveyor Belt Rack -->
+                        <div class="absolute inset-0 overflow-hidden flex flex-col justify-center items-center">
+                             <div class="absolute inset-0 opacity-10" style="background-image: linear-gradient(#22d3ee 1px, transparent 1px), linear-gradient(90deg, #22d3ee 1px, transparent 1px); background-size: 30px 30px; transform: perspective(500px) rotateX(20deg);"></div>
+                             <div class="absolute top-[25%] left-0 right-0 h-1 bg-cyan-900/50 border-b border-cyan-500/30 z-10 w-full"></div>
+                             <div class="absolute top-[25%] left-0 w-full h-[60%] flex items-start overflow-hidden mask-image-gradient">
+                                 <div class="absolute inset-0 z-20 pointer-events-none" style="background: linear-gradient(90deg, #080808 0%, transparent 15%, transparent 85%, #080808 100%);"></div>
+                                 <div class="flex gap-12 sm:gap-16 items-start h-full pl-8 animate-[conveyor-scroll_15s_linear_infinite] hover:pause">
+                                     <div class="relative group/item flex flex-col items-center"><div class="w-[2px] h-6 bg-cyan-700/50 group-hover/item:bg-cyan-400 transition-colors"></div><div class="relative"><iconify-icon icon="solar:t-shirt-linear" class="text-[50px] sm:text-[70px] text-cyan-500/80 drop-shadow-[0_0_8px_rgba(34,211,238,0.2)] group-hover/item:text-cyan-300 transition-all"></iconify-icon></div></div>
+                                     <div class="relative group/item flex flex-col items-center"><div class="w-[2px] h-6 bg-cyan-700/50 group-hover/item:bg-cyan-400 transition-colors"></div><div class="relative"><iconify-icon icon="solar:hoodie-linear" class="text-[50px] sm:text-[70px] text-indigo-400/80 drop-shadow-[0_0_8px_rgba(99,102,241,0.2)] group-hover/item:text-indigo-300 transition-all"></iconify-icon></div></div>
+                                     <div class="relative group/item flex flex-col items-center pt-2"><div class="w-[2px] h-4 bg-cyan-700/50 group-hover/item:bg-cyan-400 transition-colors"></div><div class="relative"><iconify-icon icon="solar:cap-linear" class="text-[40px] sm:text-[60px] text-fuchsia-400/80 drop-shadow-[0_0_8px_rgba(232,121,249,0.2)] group-hover/item:text-fuchsia-300 transition-all"></iconify-icon></div></div>
+                                     <div class="relative group/item flex flex-col items-center"><div class="w-[2px] h-6 bg-cyan-700/50 group-hover/item:bg-cyan-400 transition-colors"></div><div class="relative"><iconify-icon icon="solar:bag-linear" class="text-[50px] sm:text-[70px] text-emerald-400/80 drop-shadow-[0_0_8px_rgba(52,211,153,0.2)] group-hover/item:text-emerald-300 transition-all"></iconify-icon></div></div>
+                                     <div class="relative group/item flex flex-col items-center"><div class="w-[2px] h-6 bg-cyan-700/50 group-hover/item:bg-cyan-400 transition-colors"></div><div class="relative"><iconify-icon icon="solar:t-shirt-bold" class="text-[50px] sm:text-[70px] text-cyan-600/50 drop-shadow-[0_0_8px_rgba(34,211,238,0.1)] group-hover/item:text-cyan-400 transition-all"></iconify-icon></div></div>
+                                     <!-- Duplicate for loop -->
+                                     <div class="relative group/item flex flex-col items-center"><div class="w-[2px] h-6 bg-cyan-700/50 group-hover/item:bg-cyan-400 transition-colors"></div><div class="relative"><iconify-icon icon="solar:t-shirt-linear" class="text-[50px] sm:text-[70px] text-cyan-500/80 drop-shadow-[0_0_8px_rgba(34,211,238,0.2)] group-hover/item:text-cyan-300 transition-all"></iconify-icon></div></div>
+                                     <div class="relative group/item flex flex-col items-center"><div class="w-[2px] h-6 bg-cyan-700/50 group-hover/item:bg-cyan-400 transition-colors"></div><div class="relative"><iconify-icon icon="solar:hoodie-linear" class="text-[50px] sm:text-[70px] text-indigo-400/80 drop-shadow-[0_0_8px_rgba(99,102,241,0.2)] group-hover/item:text-indigo-300 transition-all"></iconify-icon></div></div>
+                                     <div class="relative group/item flex flex-col items-center pt-2"><div class="w-[2px] h-4 bg-cyan-700/50 group-hover/item:bg-cyan-400 transition-colors"></div><div class="relative"><iconify-icon icon="solar:cap-linear" class="text-[40px] sm:text-[60px] text-fuchsia-400/80 drop-shadow-[0_0_8px_rgba(232,121,249,0.2)] group-hover/item:text-fuchsia-300 transition-all"></iconify-icon></div></div>
+                                     <div class="relative group/item flex flex-col items-center"><div class="w-[2px] h-6 bg-cyan-700/50 group-hover/item:bg-cyan-400 transition-colors"></div><div class="relative"><iconify-icon icon="solar:bag-linear" class="text-[50px] sm:text-[70px] text-emerald-400/80 drop-shadow-[0_0_8px_rgba(52,211,153,0.2)] group-hover/item:text-emerald-300 transition-all"></iconify-icon></div></div>
+                                     <div class="relative group/item flex flex-col items-center"><div class="w-[2px] h-6 bg-cyan-700/50 group-hover/item:bg-cyan-400 transition-colors"></div><div class="relative"><iconify-icon icon="solar:t-shirt-bold" class="text-[50px] sm:text-[70px] text-cyan-600/50 drop-shadow-[0_0_8px_rgba(34,211,238,0.1)] group-hover/item:text-cyan-400 transition-all"></iconify-icon></div></div>
+                                 </div>
+                             </div>
+                             <div class="absolute top-[25%] left-1/2 -translate-x-1/2 w-[2px] h-[60%] bg-white/20 z-10"></div>
+                             <div class="absolute top-[25%] left-1/2 -translate-x-1/2 w-[40px] h-full bg-cyan-500/5 blur-xl pointer-events-none"></div>
+                        </div>
+                        <div class="absolute bottom-5 left-5 z-20">
+                            <span class="text-[10px] font-semibold uppercase tracking-widest text-blue-300 mb-1 block shadow-black drop-shadow-md">New Season</span>
+                            <h3 class="text-lg font-medium text-cyan-400 tracking-tight drop-shadow-md">Limited Merch</h3>
+                        </div>
+                    </div>
+
+                    <!-- Digital Card (Hidden for now) -->
+                    <!--
+                    <div class="relative h-60 rounded-xl overflow-hidden border border-cyan-500/50 shadow-[0_0_40px_rgba(34,211,238,0.15)] group cursor-pointer bg-[#111] bg-gradient-to-br from-[#151515] via-[#111] to-neutral-900" onclick="navigate('digital')">
+                        <div class="flex group-hover:opacity-80 transition-opacity opacity-100 absolute top-0 right-0 bottom-0 left-0 items-center justify-center">
+                            <div class="absolute top-0 right-0 bottom-0 left-0 pointer-events-none">
+                                <div class="spline-container absolute top-0 left-0 w-full h-full z-0 bg-[#151515]">
+                                    <iframe src="https://my.spline.design/animatedshapeblend-1gCFHvLukjcmK6imbIAFLY2d/" frameborder="0" width="100%" height="100%"></iframe>
+                                </div>
+                            </div>
+                            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="box" class="lucide lucide-box w-12 h-12 text-white drop-shadow-[0_0_15px_rgba(255,255,255,0.3)]"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path></svg>
+                        </div>
+                        <div class="absolute bottom-5 left-5">
+                            <span class="text-[10px] uppercase block font-semibold text-amber-500 tracking-widest mb-1 shadow-black">Coming Soon</span>
+                            <h3 class="text-lg font-medium text-cyan-600 tracking-tight drop-shadow-md">SaaS Automation</h3>
+                        </div>
+                    </div>
+                    -->
+                </div>
+            </section>
+
+            <!-- MERCH PAGE (FIXED STRUCTURE) -->
+            <section id="merch" class="page-section max-w-6xl mx-auto mt-10">
+                
+                <!-- NEW LIVE ANIMATED BANNER -->
+                <div class="relative w-full overflow-hidden mb-8 border-y border-cyan-500/20 bg-cyan-950/10 backdrop-blur-sm rounded-lg">
+                    <div class="flex py-2 w-[200%] animate-[conveyor-scroll_15s_linear_infinite]">
+                        <!-- Content Part 1 (50%) -->
+                        <div class="flex w-1/2 justify-around items-center gap-4">
+                             <div class="flex items-center gap-2 text-cyan-400 shadow-cyan-400/20 drop-shadow-sm"><iconify-icon icon="solar:delivery-linear" class="text-lg"></iconify-icon><span class="text-xs font-mono uppercase tracking-widest font-semibold">Free Domestic Shipping</span></div>
+                             <div class="w-1 h-1 bg-cyan-700/50 rounded-full"></div>
+                             <div class="flex items-center gap-2 text-cyan-400 shadow-cyan-400/20 drop-shadow-sm"><iconify-icon icon="solar:delivery-linear" class="text-lg"></iconify-icon><span class="text-xs font-mono uppercase tracking-widest font-semibold">Free Domestic Shipping</span></div>
+                             <div class="w-1 h-1 bg-cyan-700/50 rounded-full"></div>
+                             <div class="flex items-center gap-2 text-cyan-400 shadow-cyan-400/20 drop-shadow-sm"><iconify-icon icon="solar:delivery-linear" class="text-lg"></iconify-icon><span class="text-xs font-mono uppercase tracking-widest font-semibold">Free Domestic Shipping</span></div>
+                             <div class="w-1 h-1 bg-cyan-700/50 rounded-full"></div>
+                             <div class="flex items-center gap-2 text-cyan-400 shadow-cyan-400/20 drop-shadow-sm"><iconify-icon icon="solar:delivery-linear" class="text-lg"></iconify-icon><span class="text-xs font-mono uppercase tracking-widest font-semibold">Free Domestic Shipping</span></div>
+                        </div>
+                        <!-- Content Part 2 (50%) - Duplicate -->
+                        <div class="flex w-1/2 justify-around items-center gap-4">
+                             <div class="flex items-center gap-2 text-cyan-400 shadow-cyan-400/20 drop-shadow-sm"><iconify-icon icon="solar:delivery-linear" class="text-lg"></iconify-icon><span class="text-xs font-mono uppercase tracking-widest font-semibold">Free Domestic Shipping</span></div>
+                             <div class="w-1 h-1 bg-cyan-700/50 rounded-full"></div>
+                             <div class="flex items-center gap-2 text-cyan-400 shadow-cyan-400/20 drop-shadow-sm"><iconify-icon icon="solar:delivery-linear" class="text-lg"></iconify-icon><span class="text-xs font-mono uppercase tracking-widest font-semibold">Free Domestic Shipping</span></div>
+                             <div class="w-1 h-1 bg-cyan-700/50 rounded-full"></div>
+                             <div class="flex items-center gap-2 text-cyan-400 shadow-cyan-400/20 drop-shadow-sm"><iconify-icon icon="solar:delivery-linear" class="text-lg"></iconify-icon><span class="text-xs font-mono uppercase tracking-widest font-semibold">Free Domestic Shipping</span></div>
+                             <div class="w-1 h-1 bg-cyan-700/50 rounded-full"></div>
+                             <div class="flex items-center gap-2 text-cyan-400 shadow-cyan-400/20 drop-shadow-sm"><iconify-icon icon="solar:delivery-linear" class="text-lg"></iconify-icon><span class="text-xs font-mono uppercase tracking-widest font-semibold">Free Domestic Shipping</span></div>
+                        </div>
+                    </div>
+                    <!-- Fade edges -->
+                    <div class="absolute top-0 left-0 bottom-0 w-12 bg-gradient-to-r from-[#080808] to-transparent z-10 pointer-events-none"></div>
+                    <div class="absolute top-0 right-0 bottom-0 w-12 bg-gradient-to-l from-[#080808] to-transparent z-10 pointer-events-none"></div>
+                </div>
+
+                <div class="border-b border-white/10 pb-4 mb-8">
+                    <h2 class="text-xl font-medium text-white tracking-tight">Merch Collection</h2>
+                </div>
+                <!-- Sandbox Container -->
+                <div id="shopify-sandbox" class="w-full min-h-[500px]">
+                    <!-- 2-Column Grid Layout -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-8 justify-items-center items-start">
+                        
+                        <!-- PRODUCT 1 -->
+                        <div class="w-full max-w-md flex flex-col h-full glass-panel p-6 relative z-10 border border-cyan-500/50 shadow-[0_0_40px_rgba(34,211,238,0.15)] rounded-xl bg-[#111]">
+                            
+                            <!-- Custom Image Gallery -->
+                            <div class="flex flex-col gap-3">
+                                <div id="zoom-1" class="relative w-full aspect-[4/5] overflow-hidden rounded-lg bg-[#151515] cursor-zoom-in border border-white/5 shadow-inner" onmousemove="handleZoom(event, this)" onclick="toggleZoom(this)">
+                                    <img id="main-merch-img-1" src="https://cdn.shopify.com/s/files/1/0708/8675/2434/files/858FE07D-ECBB-4576-B546-D7C56D1BA315_c6fb68a1-9b77-42cb-8f5a-ec02f0ffd2c6.jpg" class="w-full h-full object-contain pointer-events-none transition-transform duration-200 ease-out origin-center" alt="Knoetix Standard Tee">
+                                    <div class="absolute bottom-3 right-3 bg-black/70 backdrop-blur text-[10px] text-white px-2 py-1 rounded opacity-0 hover:opacity-100 transition-opacity duration-300 pointer-events-none border border-white/10">
+                                        Click to Zoom
+                                    </div>
+                                </div>
+                                <!-- Thumbnail strip -->
+                                <div class="flex gap-2 thumbnail-row">
+                                    <img src="https://cdn.shopify.com/s/files/1/0708/8675/2434/files/858FE07D-ECBB-4576-B546-D7C56D1BA315_c6fb68a1-9b77-42cb-8f5a-ec02f0ffd2c6.jpg" onclick="swapImage1(this.src)" class="w-14 h-14 object-cover rounded-md border border-white/10 cursor-pointer hover:border-cyan-400 transition-all opacity-80 hover:opacity-100">
+                                    <img src="https://cdn.shopify.com/s/files/1/0708/8675/2434/files/5CEEC38D-9070-450F-8CA3-7FD6FDAD8755.jpg?v=1770664524" onclick="swapImage1(this.src)" class="w-14 h-14 object-cover rounded-md border border-white/10 cursor-pointer hover:border-cyan-400 transition-all opacity-80 hover:opacity-100">
+                                    <img src="https://cdn.shopify.com/s/files/1/0708/8675/2434/files/EnzymeWashedT-Shirt-mockups-2_72720440-dfbb-4d22-9482-4a1796a5ba7d.png?v=1770615877" onclick="swapImage1(this.src)" class="w-14 h-14 object-cover rounded-md border border-white/10 cursor-pointer hover:border-cyan-400 transition-all opacity-80 hover:opacity-100">
+                                    <img src="https://cdn.shopify.com/s/files/1/0708/8675/2434/files/EnzymeWashedT-Shirt-mockups-1_c41f0d2e-c4b5-4fc2-bac6-cf48a09a1ae7.png?v=1770615873" onclick="swapImage1(this.src)" class="w-14 h-14 object-cover rounded-md border border-white/10 cursor-pointer hover:border-cyan-400 transition-all opacity-80 hover:opacity-100">
+                                </div>
+                            </div>
+
+                            <!-- Content Wrapper -->
+                            <div class="flex flex-col flex-grow mt-6">
+                                <!-- Shopify Component Injection (Contains Title, Price, Description, Button) -->
+                                <div id="product-component-1767411316525" class="w-full"></div>
+                            </div>
+                        </div>
+
+                        <!-- PRODUCT 2 -->
+                        <div class="w-full max-w-md flex flex-col h-full glass-panel p-6 relative z-10 border border-cyan-500/50 shadow-[0_0_40px_rgba(34,211,238,0.15)] rounded-xl bg-[#111]">
+                            
+                            <!-- Custom Image Gallery -->
+                            <div class="flex flex-col gap-3">
+                                <div id="zoom-2" class="relative w-full aspect-[4/5] overflow-hidden rounded-lg bg-[#151515] cursor-zoom-in border border-white/5 shadow-inner" onmousemove="handleZoom(event, this)" onclick="toggleZoom(this)">
+                                    <img id="main-merch-img-2" src="https://cdn.shopify.com/s/files/1/0708/8675/2434/files/IMG_8458.jpg?v=1770832721" class="w-full h-full object-contain pointer-events-none transition-transform duration-200 ease-out origin-center" alt="Knoetix New Tee">
+                                    <div class="absolute bottom-3 right-3 bg-black/70 backdrop-blur text-[10px] text-white px-2 py-1 rounded opacity-0 hover:opacity-100 transition-opacity duration-300 pointer-events-none border border-white/10">
+                                        Click to Zoom
+                                    </div>
+                                </div>
+                                <!-- Thumbnail strip -->
+                                <div class="flex gap-2 thumbnail-row">
+                                    <img src="https://cdn.shopify.com/s/files/1/0708/8675/2434/files/IMG_8458.jpg?v=1770832721" onclick="swapImage2(this.src)" class="w-14 h-14 object-cover rounded-md border border-white/10 cursor-pointer hover:border-cyan-400 transition-all opacity-80 hover:opacity-100">
+                                    <img src="https://cdn.shopify.com/s/files/1/0708/8675/2434/files/IMG_8457.jpg?v=1770832721" onclick="swapImage2(this.src)" class="w-14 h-14 object-cover rounded-md border border-white/10 cursor-pointer hover:border-cyan-400 transition-all opacity-80 hover:opacity-100">
+                                    <img src="https://cdn.shopify.com/s/files/1/0708/8675/2434/files/e36c67bd738a4b3bbaf1cf7a66172a3a.png?v=1770832721" onclick="swapImage2(this.src)" class="w-14 h-14 object-cover rounded-md border border-white/10 cursor-pointer hover:border-cyan-400 transition-all opacity-80 hover:opacity-100">
+                                </div>
+                            </div>
+                            
+                            <!-- Content Wrapper -->
+                            <div class="flex flex-col flex-grow mt-6">
+                                <!-- Shopify Component Injection -->
+                                <div id="product-component-1770833120104" class="w-full"></div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            </section>
+
+            <!-- DIGITAL PAGE (Hidden for now) -->
+            <!--
+            <section id="digital" class="page-section max-w-6xl mx-auto mt-10">
+                <div class="text-center mb-12">
+                    <h2 class="text-xl font-medium text-white tracking-tight">Digital Resources</h2>
+                    <p class="text-neutral-400 text-xs mt-1 font-light">Production ready assets &amp; SaaS.</p>
+                </div>
+                
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-8 items-start justify-center">
+                    
+                    <div class="glass-panel p-6 sm:p-8 rounded-xl hover:bg-white/[0.04] transition-colors group border border-white/10 h-full flex flex-col relative md:col-span-2 max-w-3xl mx-auto w-full">
+                        <div class="flex flex-col gap-6">
+                            <div class="flex flex-col sm:flex-row items-start justify-between gap-4">
+                                <div class="flex items-start gap-4">
+                                    <div class="w-14 h-14 rounded-lg bg-indigo-500/10 border border-indigo-400/30 flex-shrink-0 flex items-center justify-center text-indigo-300 shadow-[0_0_15px_rgba(99,102,241,0.1)]">
+                                        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="bot" class="lucide lucide-bot w-7 h-7"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg>
+                                    </div>
+                                    <div>
+                                        <div class="flex items-center gap-3 mb-1">
+                                            <h3 class="text-xl font-semibold text-white tracking-tight">TitanFlow</h3>
+                                            <span class="text-[10px] uppercase tracking-wider text-indigo-300 bg-indigo-900/40 px-2 py-0.5 rounded border border-indigo-500/30 shadow-sm">v2.0</span>
+                                        </div>
+                                        <p class="text-xs text-neutral-400 font-light max-w-md">Autonomous lead intake, local storage &amp; SMS notification infrastructure.</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="relative w-full h-[280px] sm:h-[350px] md:h-auto md:aspect-[2.2/1] bg-[#0c0c0c] rounded-xl border border-white/10 overflow-hidden shadow-inner group/carousel">
+                                <div id="carousel-track" class="flex w-full h-full transition-transform duration-500 ease-in-out transform translate-x-0">
+                                    <div class="w-full h-full flex-shrink-0 relative bg-[#080808] overflow-hidden">
+                                        <div class="absolute inset-0 opacity-10" style="background-image: linear-gradient(#333 1px, transparent 1px), linear-gradient(90deg, #333 1px, transparent 1px); background-size: 40px 40px;"></div>
+                                        <div class="absolute inset-0 flex items-center justify-center p-2">
+                                            <div class="relative w-full h-full max-w-[800px] max-h-[400px] aspect-[2/1]">
+                                                <svg class="absolute inset-0 w-full h-full pointer-events-none" style="z-index: 1;" viewBox="0 0 800 400" preserveAspectRatio="xMidYMid meet">
+                                                    <defs><linearGradient id="pipeGrad" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" style="stop-color:#22d3ee;stop-opacity:0.2"></stop><stop offset="100%" style="stop-color:#6366f1;stop-opacity:0.2"></stop></linearGradient><filter id="glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3" result="coloredBlur"></feGaussianBlur><feMerge><feMergeNode in="coloredBlur"></feMergeNode><feMergeNode in="SourceGraphic"></feMergeNode></feMerge></filter></defs>
+                                                    <path d="M80 200 L 240 200" stroke="#333" stroke-width="2" fill="none" stroke-dasharray="4 4"></path>
+                                                    <path d="M240 200 L 400 200" stroke="url(#pipeGrad)" stroke-width="3" fill="none"></path>
+                                                    <path d="M400 200 L 400 320" stroke="#333" stroke-width="2" fill="none"></path>
+                                                    <path d="M400 200 C 500 200, 500 100, 640 100" stroke="#6366f1" stroke-width="2" fill="none" opacity="0.4"></path>
+                                                    <path d="M400 200 C 500 200, 500 300, 640 300" stroke="#d946ef" stroke-width="2" fill="none" opacity="0.4"></path>
+                                                    <circle r="3" fill="#22d3ee" filter="url(#glow)"><animateMotion dur="2.5s" repeatCount="indefinite" path="M80 200 L 400 200"></animateMotion></circle>
+                                                </svg>
+                                                <div class="absolute inset-0 w-full h-full">
+                                                    <div class="absolute left-[10%] top-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 sm:gap-2 z-10"><div class="w-8 h-8 sm:w-12 sm:h-12 rounded-full border border-white/10 bg-[#111] flex items-center justify-center shadow-lg"><iconify-icon icon="solar:user-linear" class="text-neutral-400 text-sm sm:text-xl"></iconify-icon></div><span class="text-[8px] sm:text-[9px] text-neutral-500 font-mono tracking-widest uppercase">Lead</span></div>
+                                                    <div class="absolute left-[30%] top-1/2 -translate-x-1/2 -translate-y-1/2 z-10"><div class="px-2 sm:px-3 py-1 sm:py-2 rounded-lg border border-cyan-500/20 bg-[#111] flex items-center gap-1 sm:gap-2 shadow-[0_0_15px_rgba(34,211,238,0.05)]"><iconify-icon icon="solar:letter-linear" class="text-cyan-400 text-xs sm:text-sm"></iconify-icon><span class="text-[8px] sm:text-[10px] font-mono text-cyan-100 whitespace-nowrap">IMAP:993</span></div></div>
+                                                    <div class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20"><div class="relative w-16 h-16 sm:w-24 sm:h-24 rounded-full border border-white/10 bg-[#0a0a0a] flex items-center justify-center shadow-2xl animate-[pulse-ring_4s_infinite]"><div class="absolute inset-0 rounded-full border border-indigo-500/30 border-t-transparent animate-spin duration-[3s]"></div><div class="flex flex-col items-center"><iconify-icon icon="solar:cpu-bolt-linear" class="text-indigo-400 text-xl sm:text-3xl mb-0.5 sm:mb-1"></iconify-icon><span class="text-[7px] sm:text-[9px] font-bold tracking-widest text-indigo-200">ENGINE</span></div></div></div>
+                                                    <div class="absolute left-1/2 -translate-x-1/2 top-[80%] flex flex-col items-center gap-1 z-10"><div class="w-8 h-8 sm:w-10 sm:h-10 bg-[#111] rounded border border-white/10 flex items-center justify-center"><iconify-icon icon="solar:database-linear" class="text-emerald-400 text-sm sm:text-lg"></iconify-icon></div><span class="text-[7px] sm:text-[8px] text-emerald-500/80 font-mono">SQLite</span></div>
+                                                    <div class="absolute left-[80%] top-[25%] -translate-x-1/2 -translate-y-1/2 flex items-center gap-2 sm:gap-3 z-10 flex-row-reverse text-left"><div class="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-indigo-900/10 border border-indigo-500/30 flex items-center justify-center shadow-[0_0_15px_rgba(99,102,241,0.2)]"><iconify-icon icon="solar:smartphone-linear" class="text-indigo-400 text-sm sm:text-lg"></iconify-icon></div><div class="hidden sm:block text-right"><div class="text-[10px] font-bold text-white">SMS Alert</div><div class="text-[8px] text-indigo-400 font-mono">Twilio API</div></div></div>
+                                                    <div class="absolute left-[80%] top-[75%] -translate-x-1/2 -translate-y-1/2 flex items-center gap-2 sm:gap-3 z-10 flex-row-reverse text-left"><div class="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-fuchsia-900/10 border border-fuchsia-500/30 flex items-center justify-center shadow-[0_0_15px_rgba(217,70,239,0.2)]"><iconify-icon icon="solar:plain-linear" class="text-fuchsia-400 text-sm sm:text-lg"></iconify-icon></div><div class="hidden sm:block text-right"><div class="text-[10px] font-bold text-white">Auto-Reply</div><div class="text-[8px] text-fuchsia-400 font-mono">SMTP Relay</div></div></div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="w-full h-full flex-shrink-0 relative bg-[#0c0c0c] flex items-center justify-center p-4 sm:p-8">
+                                        <div class="w-full h-full bg-[#080808] rounded-lg border border-white/5 p-4 font-mono text-xs overflow-hidden relative">
+                                            <div class="flex items-center gap-1.5 mb-3 border-b border-white/5 pb-2">
+                                                <div class="w-2.5 h-2.5 rounded-full bg-red-500/50"></div><div class="w-2.5 h-2.5 rounded-full bg-yellow-500/50"></div><div class="w-2.5 h-2.5 rounded-full bg-green-500/50"></div><span class="ml-2 text-neutral-500 text-[10px]">knoetix-cli — -zsh</span>
+                                            </div>
+                                            <div class="space-y-1">
+                                                <div class="flex gap-2 text-neutral-400"><span class="text-green-400">➜</span><span>~ starting TitanFlow daemon...</span></div>
+                                                <div class="text-neutral-500">[INFO] Watcher active on port 993 (IMAP)</div>
+                                                <div class="text-neutral-300 opacity-0 animate-[fadeIn_0.5s_ease-out_1s_forwards]"><span class="text-blue-400">✓</span> New lead detected: <span class="text-white">user@example.com</span></div>
+                                                <div class="text-neutral-300 opacity-0 animate-[fadeIn_0.5s_ease-out_2s_forwards]"><span class="text-blue-400">✓</span> Parsed intention: <span class="text-yellow-200">"Purchase Inquiry"</span></div>
+                                                <div class="text-neutral-300 opacity-0 animate-[fadeIn_0.5s_ease-out_3s_forwards]"><span class="text-blue-400">✓</span> DB Entry: <span class="text-neutral-400">id_9283 inserted</span></div>
+                                                <div class="text-neutral-300 opacity-0 animate-[fadeIn_0.5s_ease-out_4s_forwards]"><span class="text-purple-400">»</span> Triggering Twilio Webhook... <span class="text-green-400">200 OK</span></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <button onclick="prevSlide()" class="absolute left-4 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center backdrop-blur-sm transition-opacity opacity-0 group-hover/carousel:opacity-100 hover:scale-105 active:scale-95"><iconify-icon icon="solar:alt-arrow-left-linear" class="text-white"></iconify-icon></button>
+                                <button onclick="nextSlide()" class="absolute right-4 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center backdrop-blur-sm transition-opacity opacity-0 group-hover/carousel:opacity-100 hover:scale-105 active:scale-95"><iconify-icon icon="solar:alt-arrow-right-linear" class="text-white"></iconify-icon></button>
+                                <div class="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2 z-20"><div id="dot-0" class="w-1.5 h-1.5 rounded-full bg-white transition-all cursor-pointer shadow-[0_0_5px_rgba(255,255,255,0.5)]" onclick="goToSlide(0)"></div><div id="dot-1" class="w-1.5 h-1.5 rounded-full bg-white/30 hover:bg-white/60 transition-all cursor-pointer" onclick="goToSlide(1)"></div></div>
+                            </div>
+                            <div class="w-full flex items-center justify-center py-2"><span class="text-[10px] font-semibold uppercase tracking-widest text-amber-500 bg-amber-500/10 border border-amber-500/20 px-3 py-1 rounded-full shadow-[0_0_10px_rgba(245,158,11,0.1)]">Coming Soon</span></div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 px-1">
+                                <div class="flex items-center gap-3 p-2 rounded hover:bg-white/[0.02] transition-colors"><div class="w-8 h-8 rounded bg-neutral-800/50 flex items-center justify-center text-emerald-400"><iconify-icon icon="solar:database-linear" class="text-lg"></iconify-icon></div><div class="flex flex-col"><span class="text-xs text-white font-medium">SQLite Storage</span><span class="text-[10px] text-neutral-500">Local 'leads.db' persistence</span></div></div>
+                                <div class="flex items-center gap-3 p-2 rounded hover:bg-white/[0.02] transition-colors"><div class="w-8 h-8 rounded bg-neutral-800/50 flex items-center justify-center text-indigo-400"><iconify-icon icon="solar:server-square-linear" class="text-lg"></iconify-icon></div><div class="flex flex-col"><span class="text-xs text-white font-medium">IMAP/SMTP Loop</span><span class="text-[10px] text-neutral-500">60s poll interval</span></div></div>
+                                <div class="flex items-center gap-3 p-2 rounded hover:bg-white/[0.02] transition-colors"><div class="w-8 h-8 rounded bg-neutral-800/50 flex items-center justify-center text-purple-400"><iconify-icon icon="solar:clock-circle-linear" class="text-lg"></iconify-icon></div><div class="flex flex-col"><span class="text-xs text-white font-medium">Auto-Followups</span><span class="text-[10px] text-neutral-500">Scheduled sequence logic</span></div></div>
+                                <div class="flex items-center gap-3 p-2 rounded hover:bg-white/[0.02] transition-colors"><div class="w-8 h-8 rounded bg-neutral-800/50 flex items-center justify-center text-pink-400"><iconify-icon icon="solar:smartphone-linear" class="text-lg"></iconify-icon></div><div class="flex flex-col"><span class="text-xs text-white font-medium">Twilio API</span><span class="text-[10px] text-neutral-500">Instant owner SMS alerts</span></div></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            -->
+
+            <!-- WHITEBOARD PAGE -->
+            <section id="paint" class="page-section w-full h-full pt-2">
+                <div class="flex flex-col w-full h-[85vh] bg-[#090909] rounded-xl border border-white/10 shadow-2xl overflow-hidden relative group">
+                    <div class="absolute top-0 left-0 right-0 h-10 bg-[#1a1a1a]/80 backdrop-blur-md z-30 flex items-center justify-between px-4 border-b border-white/5 pointer-events-none">
+                        <div class="flex items-center gap-4 pointer-events-auto">
+                            <div class="flex items-center gap-2"><span class="text-[10px] font-mono text-neutral-400 uppercase tracking-widest">Global Sync</span><div class="flex items-center gap-1.5 ml-1 bg-black/40 px-2 py-0.5 rounded border border-white/5"><div class="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.5)] transition-colors duration-300" id="status-dot"></div><span class="text-[9px] text-neutral-300" id="status-text">Disconnected</span></div></div>
+                            <div class="hidden sm:flex items-center gap-2 px-3 py-1 bg-white/[0.03] rounded-md border border-white/5">
+                                <div class="flex items-center gap-1.5"><svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-atom text-cyan-400 w-3 h-3"><circle cx="12" cy="12" r="1"></circle><path d="M20.2 20.2c2.04-2.03.02-7.36-4.5-11.9-4.54-4.52-9.87-6.54-11.9-4.5-2.04 2.03-.02 7.36 4.5 11.9 4.54 4.52 9.87 6.54 11.9 4.5Z"></path><path d="M15.7 15.7c4.52-4.54 6.54-9.87 4.5-11.9-2.03-2.04-7.36-.02-11.9 4.5-4.52 4.54-6.54 9.87-4.5 11.9 2.03 2.04 7.36.02 11.9-4.5Z"></path></svg><span class="text-[9px] text-neutral-500 font-semibold font-mono">REACT</span></div>
+                            </div>
+                        </div>
+                        <div class="text-[9px] text-neutral-500 font-mono hidden sm:block">Storage: <span id="storage-disp">0</span>% | Items: <span id="obj-count">0</span></div>
+                    </div>
+
+                    <div class="absolute left-4 top-14 bottom-4 w-14 z-30 flex flex-col items-center justify-between pointer-events-none">
+                        <div class="pointer-events-auto bg-[#1a1a1a]/95 backdrop-blur-md rounded-xl p-2 flex flex-col gap-3 border border-white/10 shadow-2xl">
+                            <button class="tool-btn active" id="btn-brush" onclick="setTool('brush')" title="Brush"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="brush" class="lucide lucide-brush"><path d="m11 10 3 3"></path><path d="M6.5 21A3.5 3.5 0 1 0 3 17.5a2.62 2.62 0 0 1-.708 1.792A1 1 0 0 0 3 21z"></path><path d="M9.969 17.031 21.378 5.624a1 1 0 0 0-3.002-3.002L6.967 14.031"></path></svg></button>
+                            <button class="tool-btn" id="btn-eraser" onclick="setTool('eraser')" title="Eraser"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="eraser" class="lucide lucide-eraser"><path d="M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21"></path><path d="m5.082 11.09 8.828 8.828"></path></svg></button>
+                        </div>
+                        <div class="pointer-events-auto bg-[#1a1a1a]/95 backdrop-blur-md rounded-xl py-4 px-2 flex items-center justify-center border border-white/10 shadow-2xl h-40">
+                            <div class="h-full flex items-center justify-center w-full relative"><div class="absolute h-full w-0.5 bg-white/10 rounded-full"></div><input type="range" min="1" max="100" value="4" class="absolute -rotate-90 w-32 h-6 cursor-pointer z-10" id="size-slider" oninput="updateSize(this.value)" title="Brush Size"></div>
+                        </div>
+                        <div class="pointer-events-auto bg-[#1a1a1a]/95 backdrop-blur-md rounded-xl p-2 flex flex-col gap-2 border border-white/10 shadow-2xl max-h-[30vh] overflow-y-auto scrollbar-hide">
+                            <div class="color-swatch active bg-cyan-400" onclick="setColor('#22d3ee', this)"></div><div class="color-swatch bg-white" onclick="setColor('#ffffff', this)"></div><div class="color-swatch bg-orange-400" onclick="setColor('#fb923c', this)"></div><div class="color-swatch bg-emerald-400" onclick="setColor('#34d399', this)"></div><div class="color-swatch bg-fuchsia-500" onclick="setColor('#d946ef', this)"></div><div class="color-swatch bg-indigo-500" onclick="setColor('#6366f1', this)"></div>
+                        </div>
+                    </div>
+                    <div class="absolute inset-0 bg-[#121212] cursor-crosshair overflow-hidden touch-none" id="canvas-container" style="touch-action: none;">
+                        <div class="absolute inset-0 opacity-[0.05] pointer-events-none" style="background-image: linear-gradient(#444 1px, transparent 1px), linear-gradient(90deg, #444 1px, transparent 1px); background-size: 50px 50px;"></div>
+                        <canvas id="mesh-canvas" class="w-full h-full block touch-none relative z-10"></canvas>
+                    </div>
+                </div>
+            </section>
+        </main>
+        
+        <div class="flex w-full pb-8 justify-center">
+            <a href="https://instagram.com/knoetix" target="_blank" class="group flex items-center gap-2 text-neutral-400 hover:text-white transition-colors duration-200"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="instagram" class="lucide lucide-instagram w-[28px] h-[28px] text-pink-500 drop-shadow-[0_0_8px_rgba(236,72,153,0.4)]"><rect width="20" height="20" x="2" y="2" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" x2="17.51" y1="6.5" y2="6.5"></line></svg></a>
+        </div>
+
+        <!-- Added Liquid Canvas Background to Footer -->
+        <footer class="relative text-center border-white/10 border-t mt-auto pt-6 pb-6 bg-[#0a0a0a]/30 backdrop-blur-md overflow-hidden">
+            <canvas id="footer-canvas" class="liquid-canvas"></canvas>
+            <div class="relative z-10">
+                <div class="flex justify-center gap-6 mb-2">
+                    <button onclick="openPolicy()" class="text-[10px] hover:text-white transition-colors uppercase text-cyan-400 tracking-widest">Refund Policy</button>
+                    <button onclick="openPrivacy()" class="text-[10px] hover:text-white transition-colors uppercase text-cyan-400 tracking-widest">Privacy Policy</button>
+                    <button onclick="openContact()" class="text-[10px] hover:text-white transition-colors uppercase text-cyan-400 tracking-widest">Contact</button>
+                </div>
+                <div class="text-[10px] text-cyan-400">© Knoetix LLC</div>
+            </div>
+        </footer>
+    </div>
+
+    <!-- Modals -->
+    <div id="policy-modal" class="fixed inset-0 z-[200] hidden items-center justify-center p-4">
+        <div class="absolute inset-0 bg-black/60 backdrop-blur-md" onclick="closePolicy()"></div>
+        <div class="glass-panel relative w-full max-w-lg rounded-xl p-8 bg-[#111] shadow-2xl border border-white/10">
+            <button onclick="closePolicy()" class="absolute top-4 right-4 text-neutral-400 hover:text-white"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-5 h-5"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+            <h3 class="text-lg font-medium text-white mb-6 tracking-tight">Refund &amp; Cancellation Policy</h3>
+            <div class="space-y-6"><div><div class="flex items-center gap-2 mb-2 text-cyan-400"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="shirt" class="lucide lucide-shirt w-4 h-4"><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"></path></svg><span class="text-xs font-semibold uppercase tracking-wider">Physical Merchandise</span></div><p class="text-xs text-neutral-300 leading-relaxed">30-day return policy on all unworn items. Shipping costs are non-refundable.</p></div><div><div class="flex items-center gap-2 mb-2 text-fuchsia-400"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="zap" class="lucide lucide-zap w-4 h-4"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"></path></svg><span class="text-xs font-semibold uppercase tracking-wider">Digital Services</span></div><p class="text-xs text-neutral-300 leading-relaxed">14-day money-back guarantee on all digital subscriptions. Cancel anytime.</p></div></div>
+        </div>
+    </div>
+    
+    <!-- PRIVACY POLICY MODAL -->
+    <div id="privacy-modal" class="fixed inset-0 z-[200] hidden items-center justify-center p-4">
+        <div class="absolute inset-0 bg-black/60 backdrop-blur-md" onclick="closePrivacy()"></div>
+        <div class="glass-panel relative w-full max-w-2xl rounded-xl bg-[#111] shadow-2xl border border-white/10 flex flex-col max-h-[85vh]">
+            <div class="flex items-center justify-between p-6 border-b border-white/10 shrink-0">
+                <h3 class="text-lg font-medium text-white tracking-tight">Privacy Policy</h3>
+                <button onclick="closePrivacy()" class="text-neutral-400 hover:text-white">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-5 h-5"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+                </button>
+            </div>
+            <div class="p-6 overflow-y-auto custom-scrollbar text-xs text-neutral-400 leading-relaxed space-y-4">
+                <p class="text-neutral-500 font-mono mb-4">Last updated: January 14, 2026</p>
+                <p>Knoetix operates this store and website, including all related information, content, features, tools, products and services, in order to provide you, the customer, with a curated shopping experience (the "Services"). Knoetix is powered by Shopify, which enables us to provide the Services to you. This Privacy Policy describes how we collect, use, and disclose your personal information when you visit, use, or make a purchase or other transaction using the Services or otherwise communicate with us. If there is a conflict between our Terms of Service and this Privacy Policy, this Privacy Policy controls with respect to the collection, processing, and disclosure of your personal information.</p>
+                <p>Please read this Privacy Policy carefully. By using and accessing any of the Services, you acknowledge that you have read this Privacy Policy and understand the collection, use, and disclosure of your information as described in this Privacy Policy.</p>
+                
+                <h4 class="text-white font-medium mt-4">Personal Information We Collect or Process</h4>
+                <p>When we use the term "personal information," we are referring to information that identifies or can reasonably be linked to you or another person. Personal information does not include information that is collected anonymously or that has been de-identified, so that it cannot identify or be reasonably linked to you. We may collect or process the following categories of personal information, including inferences drawn from this personal information, depending on how you interact with the Services, where you live, and as permitted or required by applicable law:</p>
+                <ul class="list-disc pl-4 space-y-1 marker:text-neutral-600">
+                    <li><strong class="text-neutral-300 font-normal">Contact details</strong> including your name, address, billing address, shipping address, phone number, and email address.</li>
+                    <li><strong class="text-neutral-300 font-normal">Financial information</strong> including credit card, debit card, and financial account numbers, payment card information, financial account information, transaction details, form of payment, payment confirmation and other payment details.</li>
+                    <li><strong class="text-neutral-300 font-normal">Account information</strong> including your username, password, security questions, preferences and settings.</li>
+                    <li><strong class="text-neutral-300 font-normal">Transaction information</strong> including the items you view, put in your cart, add to your wishlist, or purchase, return, exchange or cancel and your past transactions.</li>
+                    <li><strong class="text-neutral-300 font-normal">Communications with us</strong> including the information you include in communications with us, for example, when sending a customer support inquiry.</li>
+                    <li><strong class="text-neutral-300 font-normal">Device information</strong> including information about your device, browser, or network connection, your IP address, and other unique identifiers.</li>
+                    <li><strong class="text-neutral-300 font-normal">Usage information</strong> including information regarding your interaction with the Services, including how and when you interact with or navigate the Services.</li>
+                </ul>
+
+                <h4 class="text-white font-medium mt-4">Personal Information Sources</h4>
+                <p>We may collect personal information from the following sources:</p>
+                <ul class="list-disc pl-4 space-y-1 marker:text-neutral-600">
+                    <li><strong class="text-neutral-300 font-normal">Directly from you</strong> including when you create an account, visit or use the Services, communicate with us, or otherwise provide us with your personal information;</li>
+                    <li><strong class="text-neutral-300 font-normal">Automatically through the Services</strong> including from your device when you use our products or services or visit our websites, and through the use of cookies and similar technologies;</li>
+                    <li><strong class="text-neutral-300 font-normal">From our service providers</strong> including when we engage them to enable certain technology and when they collect or process your personal information on our behalf;</li>
+                    <li><strong class="text-neutral-300 font-normal">From our partners</strong> or other third parties.</li>
+                </ul>
+
+                <h4 class="text-white font-medium mt-4">How We Use Your Personal Information</h4>
+                <p>Depending on how you interact with us or which of the Services you use, we may use personal information for the following purposes:</p>
+                <ul class="list-disc pl-4 space-y-1 marker:text-neutral-600">
+                    <li><strong class="text-neutral-300 font-normal">Provide, Tailor, and Improve the Services.</strong> We use your personal information to provide you with the Services, including to perform our contract with you, to process your payments, to fulfill your orders, to remember your preferences and items you are interested in, to send notifications to you related to your account, to process purchases, returns, exchanges or other transactions, to create, maintain and otherwise manage your account, to arrange for shipping, to facilitate any returns and exchanges, to enable you to post reviews, and to create a customized shopping experience for you, such as recommending products related to your purchases. This may include using your personal information to better tailor and improve the Services.</li>
+                    <li><strong class="text-neutral-300 font-normal">Marketing and Advertising.</strong> We use your personal information for marketing and promotional purposes, such as to send marketing, advertising and promotional communications by email, text message or postal mail, and to show you online advertisements for products or services on the Services or other websites, including based on items you previously have purchased or added to your cart and other activity on the Services.</li>
+                    <li><strong class="text-neutral-300 font-normal">Security and Fraud Prevention.</strong> We use your personal information to authenticate your account, to provide a secure payment and shopping experience, detect, investigate or take action regarding possible fraudulent, illegal, unsafe, or malicious activity, protect public safety, and to secure our services. If you choose to use the Services and register an account, you are responsible for keeping your account credentials safe. We highly recommend that you do not share your username, password or other access details with anyone else.</li>
+                    <li><strong class="text-neutral-300 font-normal">Communicating with You.</strong> We use your personal information to provide you with customer support, to be responsive to you, to provide effective services to you and to maintain our business relationship with you.</li>
+                    <li><strong class="text-neutral-300 font-normal">Legal Reasons.</strong> We use your personal information to comply with applicable law or respond to valid legal process, including requests from law enforcement or government agencies, to investigate or participate in civil discovery, potential or actual litigation, or other adversarial legal proceedings, and to enforce or investigate potential violations of our terms or policies.</li>
+                </ul>
+
+                <h4 class="text-white font-medium mt-4">How We Disclose Personal Information</h4>
+                <p>In certain circumstances, we may disclose your personal information to third parties for legitimate purposes subject to this Privacy Policy. Such circumstances may include:</p>
+                <ul class="list-disc pl-4 space-y-1 marker:text-neutral-600">
+                    <li>With Shopify, vendors and other third parties who perform services on our behalf (e.g. IT management, payment processing, data analytics, customer support, cloud storage, fulfillment and shipping).</li>
+                    <li>With business and marketing partners to provide marketing services and advertise to you. For example, we use Shopify to support personalized advertising with third-party services based on your online activity with different merchants and websites. Our business and marketing partners will use your information in accordance with their own privacy notices. Depending on where you reside, you may have a right to direct us not to share information about you to show you targeted advertisements and marketing based on your online activity with different merchants and websites.</li>
+                    <li>When you direct, request us or otherwise consent to our disclosure of certain information to third parties, such as to ship you products or through your use of social media widgets or login integrations.</li>
+                    <li>With our affiliates or otherwise within our corporate group.</li>
+                    <li>In connection with a business transaction such as a merger or bankruptcy, to comply with any applicable legal obligations (including to respond to subpoenas, search warrants and similar requests), to enforce any applicable terms of service or policies, and to protect or defend the Services, our rights, and the rights of our users or others.</li>
+                </ul>
+
+                <h4 class="text-white font-medium mt-4">Relationship with Shopify</h4>
+                <p>The Services are hosted by Shopify, which collects and processes personal information about your access to and use of the Services in order to provide and improve the Services for you. Information you submit to the Services will be transmitted to and shared with Shopify as well as third parties that may be located in countries other than where you reside, in order to provide and improve the Services for you. In addition, to help protect, grow, and improve our business, we use certain Shopify enhanced features that incorporate data and information obtained from your interactions with our Store, along with other merchants and with Shopify. To provide these enhanced features, Shopify may make use of personal information collected about your interactions with our store, along with other merchants, and with Shopify. In these circumstances, Shopify is responsible for the processing of your personal information, including for responding to your requests to exercise your rights over use of your personal information for these purposes. To learn more about how Shopify uses your personal information and any rights you may have, you can visit the Shopify Consumer Privacy Policy.</p>
+
+                <h4 class="text-white font-medium mt-4">Third Party Websites and Links</h4>
+                <p>The Services may provide links to websites or other online platforms operated by third parties. If you follow links to sites not affiliated or controlled by us, you should review their privacy and security policies and other terms and conditions. We do not guarantee and are not responsible for the privacy or security of such sites, including the accuracy, completeness, or reliability of information found on these sites. Information you provide on public or semi-public venues, including information you share on third-party social networking platforms may also be viewable by other users of the Services and/or users of those third-party platforms without limitation as to its use by us or by a third party. Our inclusion of such links does not, by itself, imply any endorsement of the content on such platforms or of their owners or operators, except as disclosed on the Services.</p>
+
+                <h4 class="text-white font-medium mt-4">Children's Data</h4>
+                <p>The Services are not intended to be used by children, and we do not knowingly collect any personal information about children under the age of majority in your jurisdiction. If you are the parent or guardian of a child who has provided us with their personal information, you may contact us using the contact details set out below to request that it be deleted. As of the Effective Date of this Privacy Policy, we do not have actual knowledge that we "share" or "sell" (as those terms are defined in applicable law) personal information of individuals under 16 years of age.</p>
+
+                <h4 class="text-white font-medium mt-4">Security and Retention of Your Information</h4>
+                <p>Please be aware that no security measures are perfect or impenetrable, and we cannot guarantee "perfect security." In addition, any information you send to us may not be secure while in transit. We recommend that you do not use unsecure channels to communicate sensitive or confidential information to us. How long we retain your personal information depends on different factors, such as whether we need the information to maintain your account, to provide you with Services, comply with legal obligations, resolve disputes or enforce other applicable contracts and policies.</p>
+
+                <h4 class="text-white font-medium mt-4">Your Rights and Choices</h4>
+                <p>Depending on where you live, you may have some or all of the rights listed below in relation to your personal information. However, these rights are not absolute, may apply only in certain circumstances and, in certain cases, we may decline your request as permitted by law.</p>
+                <ul class="list-disc pl-4 space-y-1 marker:text-neutral-600">
+                    <li><strong class="text-neutral-300 font-normal">Right to Access / Know.</strong> You may have a right to request access to personal information that we hold about you.</li>
+                    <li><strong class="text-neutral-300 font-normal">Right to Delete.</strong> You may have a right to request that we delete personal information we maintain about you.</li>
+                    <li><strong class="text-neutral-300 font-normal">Right to Correct.</strong> You may have a right to request that we correct inaccurate personal information we maintain about you.</li>
+                    <li><strong class="text-neutral-300 font-normal">Right of Portability.</strong> You may have a right to receive a copy of the personal information we hold about you and to request that we transfer it to a third party, in certain circumstances and with certain exceptions.</li>
+                    <li><strong class="text-neutral-300 font-normal">Right to Opt out of Sale or Sharing for Targeted Advertising.</strong> Depending on where you reside, you may have a right to opt out of the "sale" or "share" of your personal information or to opt out of the processing of your personal information for purposes considered to be "targeted advertising", as defined in applicable privacy laws.</li>
+                    <li><strong class="text-neutral-300 font-normal">Managing Communication Preferences.</strong> We may send you promotional emails, and you may opt out of receiving these at any time by using the unsubscribe option displayed in our emails to you. If you opt out, we may still send you non-promotional emails, such as those about your account or orders that you have made.</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <div id="contact-modal" class="fixed inset-0 z-[200] hidden items-center justify-center p-4">
+        <div class="absolute inset-0 bg-black/60 backdrop-blur-md" onclick="closeContact()"></div>
+        <div class="glass-panel relative w-full max-w-sm rounded-xl p-6 bg-[#111] shadow-2xl border border-white/10 text-center">
+            <button onclick="closeContact()" class="absolute top-4 right-4 text-neutral-400 hover:text-white"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="x" class="lucide lucide-x w-5 h-5"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></button>
+            <div class="flex justify-center mb-4"><div class="w-12 h-12 rounded-full bg-cyan-900/30 flex items-center justify-center border border-cyan-500/20"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="mail" class="lucide lucide-mail w-6 h-6 text-cyan-400"><rect width="20" height="16" x="2" y="4" rx="2"></rect><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path></svg></div></div>
+            <h3 class="text-lg font-medium text-white mb-2 tracking-tight">Contact Us</h3><p class="text-xs text-neutral-400 mb-6 leading-relaxed">Should you have any questions about our privacy practices &amp; products email us at knoetixnyc@gmail.com</p>
+            <div class="flex items-center gap-2 bg-white/5 border border-white/10 rounded-lg p-3 group hover:border-cyan-500/30 transition-colors"><span id="email-text" class="text-sm font-mono text-neutral-200 flex-1 text-left truncate">knoetixnyc@gmail.com</span><button onclick="copyEmail()" class="text-neutral-400 hover:text-white transition-colors" title="Copy"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="copy" class="lucide lucide-copy w-4 h-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg></button></div>
+        </div>
+    </div>
+    <div id="toast" class="fixed bottom-6 right-6 z-[200] translate-y-24 opacity-0 transition-all duration-300 flex items-center gap-3 bg-[#111] border border-white/10 text-white px-4 py-3 rounded-lg shadow-2xl"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" data-lucide="check-circle-2" class="lucide lucide-check-circle-2 w-4 h-4 text-emerald-400"><circle cx="12" cy="12" r="10"></circle><path d="m9 12 2 2 4-4"></path></svg><span id="toast-msg" class="text-xs font-medium">Notification</span></div>
+
+    <script src="https://code.iconify.design/iconify-icon/1.0.7/iconify-icon.min.js"></script>
+    <script>
+        const MQTT_BROKER = "broker.emqx.io"; const MQTT_PORT = 8084; const TOPIC_DRAW = "knoetix/global/v2/stream"; const TOPIC_SYNC = "knoetix/global/v2/sync"; const CLIENT_ID = "k_user_" + Math.random().toString(16).substr(2, 6); const AUTO_WIPE_MS = 24 * 60 * 60 * 1000;
+        let mqttClient; let isConnected = false;
+        const canvas = document.getElementById('mesh-canvas'); const ctx = canvas.getContext('2d', { desynchronized: true, alpha: true });
+        let isDrawing = false; let lastPoint = null; let myColor = '#22d3ee'; let myTool = 'brush'; let mySize = 4; let localBatch = []; let batchTimer = null; const BATCH_INTERVAL = 30;
+        let strokeHistory = []; let remoteUsers = {}; 
+        function loadLocal() { try { const saved = localStorage.getItem('knoetix_board_v2'); if(saved) { const parsed = JSON.parse(saved); const now = Date.now(); strokeHistory = parsed.filter(s => (now - s.ts) < AUTO_WIPE_MS); redrawCanvas(); updateStats(); } } catch(e) {} }
+        function saveLocal() { try { if(strokeHistory.length > 5000) strokeHistory = strokeHistory.slice(-5000); localStorage.setItem('knoetix_board_v2', JSON.stringify(strokeHistory)); updateStats(); } catch(e) {} }
+        function flushBatch() { if (isConnected && localBatch.length > 0) { const strokeObj = { id: CLIENT_ID, ts: Date.now(), c: myColor, t: myTool, w: parseInt(mySize), p: localBatch }; strokeHistory.push(strokeObj); saveLocal(); const payload = { type: 'draw', data: strokeObj }; try { const message = new Paho.MQTT.Message(JSON.stringify(payload)); message.destinationName = TOPIC_DRAW; mqttClient.send(message); } catch(e) { console.warn("Send failed", e); } localBatch = []; } }
+        function initMQTT() { if(mqttClient && isConnected) return; loadLocal(); mqttClient = new Paho.MQTT.Client(MQTT_BROKER, MQTT_PORT, CLIENT_ID); mqttClient.onConnectionLost = (res) => { updateStatus(false); isConnected = false; setTimeout(initMQTT, 3000); }; mqttClient.onMessageArrived = (message) => { try { const msg = JSON.parse(message.payloadString); if (message.destinationName === TOPIC_DRAW) { if (msg.type === 'clear') { clearCanvasLocally(false); showToast("Board wiped (Global)"); } else if (msg.type === 'draw' && msg.data.id !== CLIENT_ID) { if (Date.now() - msg.data.ts > AUTO_WIPE_MS) return; strokeHistory.push(msg.data); saveLocal(); drawRemoteBatch(msg.data.id, msg.data.p, msg.data.c, msg.data.t, msg.data.w); updateStats(); } } if (message.destinationName === TOPIC_SYNC) { if (msg.type === 'ask_history' && msg.sender !== CLIENT_ID) { if(strokeHistory.length > 0) { setTimeout(() => { const historyPayload = JSON.stringify({ type: 'give_history', sender: CLIENT_ID, history: strokeHistory }); const m = new Paho.MQTT.Message(historyPayload); m.destinationName = TOPIC_SYNC; mqttClient.send(m); }, Math.random() * 500 + 100); } } else if (msg.type === 'give_history' && msg.sender !== CLIENT_ID) { if (msg.history && Array.isArray(msg.history)) { mergeHistory(msg.history); } } } } catch(e) { console.error(e); } }; const options = { useSSL: true, timeout: 5, keepAliveInterval: 30, onSuccess: () => { console.log("Connected"); isConnected = true; updateStatus(true); mqttClient.subscribe(TOPIC_DRAW); mqttClient.subscribe(TOPIC_SYNC); const req = new Paho.MQTT.Message(JSON.stringify({ type: 'ask_history', sender: CLIENT_ID })); req.destinationName = TOPIC_SYNC; mqttClient.send(req); showToast("Syncing with peers..."); }, onFailure: (err) => { updateStatus(false); setTimeout(initMQTT, 5000); } }; updateStatus('connecting'); try { mqttClient.connect(options); } catch(e) { console.error("Connect error", e); updateStatus(false); } setupCanvas(); }
+        function mergeHistory(remoteHist) { const now = Date.now(); const existingKeys = new Set(strokeHistory.map(s => `${s.id}_${s.ts}`)); let added = 0; remoteHist.forEach(s => { if(now - s.ts > AUTO_WIPE_MS) return; const key = `${s.id}_${s.ts}`; if(!existingKeys.has(key)) { strokeHistory.push(s); existingKeys.add(key); added++; } }); if(added > 0) { strokeHistory.sort((a,b) => a.ts - b.ts); saveLocal(); redrawCanvas(); showToast(`Synced ${added} items`); } }
+        
+        // --- STABILIZED CANVAS LOGIC (IOS SAFARI FIX) ---
+        function setupCanvas() {
+            // FIXED: Lower DPR cap for mobile to prevent memory limit crash
+            const DPR_CAP = window.innerWidth < 768 ? 1 : 2; 
+            let resizeRaf = null;
+            let lastW = 0, lastH = 0, lastDpr = 0;
+
+            const handleResize = () => {
+                resizeRaf = null;
+                if (!paintActive) return;
+
+                const parent = canvas?.parentElement;
+                if (!parent) return;
+
+                const rect = parent.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return;
+
+                const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+                const w = Math.floor(rect.width * dpr);
+                const h = Math.floor(rect.height * dpr);
+
+                if (w === lastW && h === lastH && dpr === lastDpr) return;
+                lastW = w; lastH = h; lastDpr = dpr;
+
+                canvas.width = w;
+                canvas.height = h;
+
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                ctx.scale(dpr, dpr);
+                canvas.style.width = `${rect.width}px`;
+                canvas.style.height = `${rect.height}px`;
+
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                redrawCanvas();
+            };
+
+            const scheduleResize = () => {
+                if (!paintActive) return;
+                if (resizeRaf) return;
+                resizeRaf = requestAnimationFrame(handleResize);
+            };
+
+            window.addEventListener('resize', scheduleResize);
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', scheduleResize);
+            }
+            setTimeout(scheduleResize, 50);
+
+            const getPos = (e) => {
+                const rect = canvas.getBoundingClientRect();
+                let clientX, clientY;
+                if (e.changedTouches && e.changedTouches.length > 0) {
+                    clientX = e.changedTouches[0].clientX;
+                    clientY = e.changedTouches[0].clientY;
+                } else {
+                    clientX = e.clientX;
+                    clientY = e.clientY;
+                }
+                return { x: clientX - rect.left, y: clientY - rect.top };
+            };
+
+            const start = (e) => {
+                if (e.touches && e.touches.length > 1) return; 
+                if (e.cancelable) e.preventDefault();
+                isDrawing = true;
+                const pos = getPos(e);
+                lastPoint = pos;
+                localBatch.push(normalizePoint(pos));
+                ctx.beginPath();
+                ctx.fillStyle = myTool === 'eraser' ? '#121212' : myColor;
+                ctx.globalCompositeOperation = myTool === 'eraser' ? 'destination-out' : 'source-over';
+                ctx.arc(pos.x, pos.y, mySize / 2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalCompositeOperation = 'source-over';
+                if (!batchTimer) batchTimer = setInterval(flushBatch, BATCH_INTERVAL);
+            };
+
+            const move = (e) => {
+                if (!isDrawing) return;
+                if (e.touches && e.touches.length > 1) { end(); return; }
+                if (e.cancelable) e.preventDefault();
+                const currentPoint = getPos(e);
+                const midPoint = { x: lastPoint.x + (currentPoint.x - lastPoint.x) / 2, y: lastPoint.y + (currentPoint.y - lastPoint.y) / 2 };
+                drawCurveSegment(ctx, lastPoint, midPoint, currentPoint, myColor, myTool, mySize);
+                localBatch.push(normalizePoint(currentPoint));
+                lastPoint = currentPoint;
+            };
+
+            const end = () => {
+                if (!isDrawing) return;
+                isDrawing = false;
+                localBatch.push(null);
+                flushBatch();
+                clearInterval(batchTimer);
+                batchTimer = null;
+            };
+
+            canvas.addEventListener('mousedown', start);
+            window.addEventListener('mousemove', move);
+            window.addEventListener('mouseup', end);
+            canvas.addEventListener('touchstart', start, { passive: false });
+            window.addEventListener('touchmove', move, { passive: false });
+            window.addEventListener('touchend', end);
+            window.addEventListener('touchcancel', end);
+        }
+
+        function redrawCanvas() { if (!ctx) return; const rect = canvas.getBoundingClientRect(); ctx.clearRect(0, 0, rect.width, rect.height); strokeHistory.forEach(s => { if(!s.p || s.p.length === 0) return; let prev = null; for(let i=0; i<s.p.length; i++) { const raw = s.p[i]; if(raw === null) { prev = null; continue; } const pt = denormalizePoint(raw); if(prev) { const mid = { x: prev.x + (pt.x - prev.x) / 2, y: prev.y + (pt.y - prev.y) / 2 }; drawCurveSegment(ctx, prev, mid, pt, s.c, s.t, s.w); } else { ctx.beginPath(); ctx.fillStyle = s.t === 'eraser' ? '#121212' : s.c; ctx.globalCompositeOperation = s.t === 'eraser' ? 'destination-out' : 'source-over'; ctx.arc(pt.x, pt.y, s.w / 2, 0, Math.PI * 2); ctx.fill(); ctx.globalCompositeOperation = 'source-over'; } prev = pt; } }); updateStats(); }
+        function normalizePoint(p) { if (!p) return null; const rect = canvas.getBoundingClientRect(); if (rect.width === 0 || rect.height === 0) return {x:0, y:0}; return { x: parseFloat((p.x / rect.width).toFixed(4)), y: parseFloat((p.y / rect.height).toFixed(4)) }; }
+        function denormalizePoint(p) { if (!p) return null; const rect = canvas.getBoundingClientRect(); return { x: p.x * rect.width, y: p.y * rect.height }; }
+        function drawCurveSegment(context, start, mid, end, color, tool, size) { context.beginPath(); if(tool === 'eraser') { context.globalCompositeOperation = 'destination-out'; context.lineWidth = size * 1.5; } else { context.globalCompositeOperation = 'source-over'; context.lineWidth = size; context.strokeStyle = color; } context.moveTo(start.x, start.y); context.quadraticCurveTo(start.x, start.y, mid.x, mid.y); context.lineTo(end.x, end.y); context.stroke(); context.closePath(); context.globalCompositeOperation = 'source-over'; }
+        function drawRemoteBatch(userId, points, color, tool, size) { if (!points || points.length === 0) return; let prevPoint = remoteUsers[userId]; for (let i = 0; i < points.length; i++) { const rawP = points[i]; if (rawP === null) { remoteUsers[userId] = null; prevPoint = null; continue; } const currentPoint = denormalizePoint(rawP); if (prevPoint) { const mid = { x: prevPoint.x + (currentPoint.x - prevPoint.x) / 2, y: prevPoint.y + (currentPoint.y - prevPoint.y) / 2 }; drawCurveSegment(ctx, prevPoint, mid, currentPoint, color, tool, size || 4); } else { ctx.beginPath(); ctx.fillStyle = tool === 'eraser' ? '#121212' : color; ctx.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : 'source-over'; ctx.arc(currentPoint.x, currentPoint.y, (size || 4) / 2, 0, Math.PI * 2); ctx.fill(); ctx.globalCompositeOperation = 'source-over'; } prevPoint = currentPoint; remoteUsers[userId] = currentPoint; } }
+        window.broadcastClear = () => { if(confirm('Clear board for everyone?')) { clearCanvasLocally(true); if(mqttClient && isConnected) { try { const payload = { type: 'clear' }; const message = new Paho.MQTT.Message(JSON.stringify(payload)); message.destinationName = TOPIC_DRAW; mqttClient.send(message); showToast("Global board cleared"); } catch(e) { showToast("Offline: Local clear only"); } } else { showToast("Offline: Local clear only"); } } };
+        function clearCanvasLocally(save = true) { if(ctx && canvas) { const rect = canvas.getBoundingClientRect(); ctx.clearRect(0, 0, rect.width, rect.height); } strokeHistory = []; remoteUsers = {}; if(save) { localStorage.removeItem('knoetix_board_v2'); } updateStats(); }
+        function updateStatus(state) { const dot = document.getElementById('status-dot'); const txt = document.getElementById('status-text'); if(state === true) { dot.classList.replace('bg-red-500', 'bg-emerald-500'); dot.classList.replace('bg-yellow-500', 'bg-emerald-500'); txt.innerText = "Live Sync"; txt.classList.add('text-emerald-400'); } else if (state === 'connecting') { dot.classList.replace('bg-emerald-500', 'bg-yellow-500'); dot.classList.replace('bg-red-500', 'bg-yellow-500'); txt.innerText = "Connecting..."; txt.classList.remove('text-emerald-400'); } else { dot.classList.replace('bg-emerald-500', 'bg-red-500'); dot.classList.replace('bg-yellow-500', 'bg-red-500'); txt.innerText = "Offline"; txt.classList.remove('text-emerald-400'); } }
+        function updateStats() { 
+            document.getElementById('obj-count').innerText = strokeHistory.length; 
+            const saved = localStorage.getItem('knoetix_board_v2') || '';
+            const pct = Math.min(100, Math.ceil((saved.length / 5000000) * 100)); 
+            document.getElementById('storage-disp').innerText = pct; 
+        }
+        window.setColor = (c, el) => { myColor = c; myTool = 'brush'; document.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active')); if(el) el.classList.add('active'); document.getElementById('btn-brush').classList.add('active'); document.getElementById('btn-eraser').classList.remove('active'); };
+        window.setTool = (t) => { myTool = t; document.getElementById('btn-brush').classList.toggle('active', t === 'brush'); document.getElementById('btn-eraser').classList.toggle('active', t === 'eraser'); };
+        window.updateSize = (val) => { mySize = parseInt(val); };
+    </script>
+    <script>
+        lucide.createIcons();
+        function updateClock() { const now = new Date(); const date = now.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); const time = now.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' }); const el = document.getElementById('live-clock'); if(el) el.innerText = `${date} • ${time}`; } setInterval(updateClock, 1000); updateClock();
+        window.handleZoom = (e, container) => { if (!container.classList.contains('zoom-active')) return; const img = container.querySelector('img'); const rect = container.getBoundingClientRect(); const x = ((e.clientX - rect.left) / rect.width) * 100; const y = ((e.clientY - rect.top) / rect.height) * 100; img.style.transformOrigin = `${x}% ${y}%`; };
+        
+        // FIXED ZOOM LOGIC FOR MOBILE (CRASH PREVENTION)
+        window.toggleZoom = (container) => { 
+            const img = container.querySelector('img'); 
+            const isActive = container.classList.toggle('zoom-active'); 
+            
+            // CRASH FIX: LOWER SCALE ON MOBILE
+            const isMobile = window.innerWidth < 768;
+            const scale = isMobile ? 2.2 : 2.5;
+
+            if (isActive) { 
+                img.style.transform = `scale(${scale})`; 
+                container.style.cursor = 'zoom-out'; 
+            } else { 
+                img.style.transform = 'scale(1)'; 
+                container.style.cursor = 'zoom-in'; 
+            } 
+        };
+        
+        function swapImage1(src) { const container = document.getElementById('zoom-1'); const img = container.querySelector('img'); container.classList.remove('zoom-active'); img.style.transform = 'scale(1)'; container.style.cursor = 'zoom-in'; img.src = src; }
+        function swapImage2(src) { const container = document.getElementById('zoom-2'); const img = container.querySelector('img'); container.classList.remove('zoom-active'); img.style.transform = 'scale(1)'; container.style.cursor = 'zoom-in'; img.src = src; }
+        
+        // --- UPDATED GLOBALS ---
+        let client = null; let merchMounted = false; let paintInited = false; let currSlide = 0;
+        let paintActive = false; // Flag to prevent background work
+
+        function navigate(pageId) { 
+            document.querySelectorAll('.page-section').forEach(el => el.classList.remove('active')); 
+            const target = document.getElementById(pageId); 
+            if(target) target.classList.add('active'); 
+            document.querySelectorAll('.nav-btn').forEach(btn => { 
+                btn.classList.remove('text-white'); 
+                btn.classList.add('text-neutral-400'); 
+                if(btn.id === `nav-${pageId}`) { 
+                    btn.classList.add('text-white'); 
+                    btn.classList.remove('text-neutral-400'); 
+                } 
+            }); 
+            window.scrollTo(0,0); 
+            
+            const fxRoot = document.getElementById('fx-root'); 
+            paintActive = (pageId === 'paint'); // Set Active Flag
+
+            if (paintActive) { 
+                fxRoot.style.opacity = '0'; 
+                if(!paintInited) { setTimeout(initMQTT, 500); paintInited = true; } 
+                
+                // PAUSE BACKGROUND ON MOBILE/PAINT MODE
+                if (window.bgInstance && window.bgInstance.pause) {
+                    window.bgInstance.pause();
+                }
+            } else { 
+                fxRoot.style.opacity = '1';
+                // RESUME BACKGROUND
+                if (window.bgInstance && window.bgInstance.resume) {
+                    window.bgInstance.resume();
+                }
+            } 
+            if (pageId === 'merch' && !merchMounted) { initShopify('merch'); } 
+        }
+
+        function goToSlide(n) { const track = document.getElementById('carousel-track'); const dot0 = document.getElementById('dot-0'); const dot1 = document.getElementById('dot-1'); currSlide = n; if (currSlide > 1) currSlide = 0; if (currSlide < 0) currSlide = 1; track.style.transform = `translateX(-${currSlide * 100}%)`; if (currSlide === 0) { dot0.classList.replace('bg-white/30', 'bg-white'); dot0.classList.add('shadow-[0_0_5px_rgba(255,255,255,0.5)]'); dot1.classList.replace('bg-white', 'bg-white/30'); dot1.classList.remove('shadow-[0_0_5px_rgba(255,255,255,0.5)]'); } else { dot1.classList.replace('bg-white/30', 'bg-white'); dot1.classList.add('shadow-[0_0_5px_rgba(255,255,255,0.5)]'); dot0.classList.replace('bg-white', 'bg-white/30'); dot0.classList.remove('shadow-[0_0_5px_rgba(255,255,255,0.5)]'); } }
+        function nextSlide() { goToSlide(currSlide + 1); } function prevSlide() { goToSlide(currSlide - 1); }
+        function initShopify(type) { const scriptURL = 'https://sdks.shopifycdn.com/buy-button/latest/buy-button-storefront.min.js'; if (window.ShopifyBuy) { if (window.ShopifyBuy.UI) { ShopifyBuyInit(type); } else { loadScript(type); } } else { loadScript(type); } function loadScript(t) { var script = document.createElement('script'); script.async = true; script.src = scriptURL; document.head.appendChild(script); script.onload = () => ShopifyBuyInit(t); } function ShopifyBuyInit(t) { if (!client) { client = ShopifyBuy.buildClient({ domain: 'k1p10a-6e.myshopify.com', storefrontAccessToken: '' }); } ShopifyBuy.UI.onReady(client).then(function (ui) { if (t === 'merch' && !merchMounted) { merchMounted = true; ui.createComponent('product', { id: '8731953332402', node: document.getElementById('product-component-1767411316525'), moneyFormat: '%24%7B%7Bamount%7D%7D', options: { product: { contents: { img: false, imgWithCarousel: false, title: true, variantTitle: true, price: true, description: true, button: true, quantity: true } } } }); ui.createComponent('product', { id: '8732287664306', node: document.getElementById('product-component-1770833120104'), moneyFormat: '%24%7B%7Bamount%7D%7D', options: { product: { contents: { img: false, imgWithCarousel: false, title: true, variantTitle: true, price: true, description: true, button: true, quantity: true } } } }); } }); } }
+        function openPolicy() { document.getElementById('policy-modal').classList.replace('hidden', 'flex'); } function closePolicy() { document.getElementById('policy-modal').classList.replace('flex', 'hidden'); } function openPrivacy() { document.getElementById('privacy-modal').classList.replace('hidden', 'flex'); } function closePrivacy() { document.getElementById('privacy-modal').classList.replace('flex', 'hidden'); } function openContact() { document.getElementById('contact-modal').classList.replace('hidden', 'flex'); } function closeContact() { document.getElementById('contact-modal').classList.replace('flex', 'hidden'); } function copyEmail() { const email = document.getElementById('email-text').innerText; navigator.clipboard.writeText(email).then(() => { showToast('Email copied to clipboard'); }); } function showToast(msg) { const el = document.getElementById('toast'); const txt = document.getElementById('toast-msg'); txt.innerText = msg; el.classList.remove('translate-y-24', 'opacity-0'); setTimeout(() => { el.classList.add('translate-y-24', 'opacity-0'); }, 3000); }
+    </script>
+    
+    <!-- LIQUID HEADER/FOOTER EFFECT SCRIPT -->
+    <script>
+        class LiquidHeaderFooter {
+            constructor(id, direction = 'up') {
+                this.canvas = document.getElementById(id);
+                this.ctx = this.canvas.getContext('2d');
+                this.width = 0;
+                this.height = 0;
+                this.particles = [];
+                this.time = 0;
+                this.direction = direction;
+                
+                this.resize();
+                window.addEventListener('resize', () => this.resize());
+                this.animate();
+            }
+
+            resize() {
+                const rect = this.canvas.parentElement.getBoundingClientRect();
+                this.width = rect.width;
+                this.height = rect.height;
+                this.canvas.width = this.width;
+                this.canvas.height = this.height;
+                this.initParticles();
+            }
+
+            initParticles() {
+                this.particles = [];
+                // Fewer particles for cleaner look
+                const count = Math.floor(this.width / 15); 
+                for(let i = 0; i < count; i++) {
+                    this.particles.push({
+                        x: Math.random() * this.width,
+                        y: Math.random() * this.height,
+                        s: Math.random() * 2 + 0.5, // size
+                        v: Math.random() * 0.5 + 0.2, // velocity
+                        o: Math.random() * 0.5 + 0.1  // opacity
+                    });
+                }
+            }
+
+            drawWave(offset, color, speed) {
+                this.ctx.fillStyle = color;
+                this.ctx.beginPath();
+                this.ctx.moveTo(0, this.height);
+                
+                for(let x = 0; x <= this.width; x += 10) {
+                    const y = Math.sin(x * 0.003 + this.time * speed + offset) * 15;
+                    this.ctx.lineTo(x, this.height / 2 + y);
+                }
+                
+                this.ctx.lineTo(this.width, this.height);
+                this.ctx.lineTo(0, this.height);
+                this.ctx.fill();
+            }
+            
+            // Full background liquid simulation
+            drawLiquid() {
+                // Midnight Blue / Purple Gradient Base
+                const grad = this.ctx.createLinearGradient(0, 0, this.width, this.height);
+                grad.addColorStop(0, 'rgba(10, 10, 15, 0.9)');
+                grad.addColorStop(1, 'rgba(30, 27, 75, 0.8)'); // Midnight Blue
+                this.ctx.fillStyle = grad;
+                this.ctx.fillRect(0,0,this.width, this.height);
+
+                // Multiple Wave Layers
+                // Deep Purple Wave
+                this.ctx.fillStyle = 'rgba(88, 28, 135, 0.2)'; // Purple
+                this.ctx.beginPath();
+                for(let x=0; x<=this.width; x+=20) {
+                    let y = Math.sin(x * 0.005 + this.time * 0.5) * 20 + Math.sin(x*0.01 + this.time) * 10;
+                    this.ctx.lineTo(x, y + this.height/2);
+                }
+                this.ctx.lineTo(this.width, this.height);
+                this.ctx.lineTo(0, this.height);
+                this.ctx.fill();
+
+                // Midnight Blue Wave
+                this.ctx.fillStyle = 'rgba(30, 64, 175, 0.15)'; // Blue
+                this.ctx.beginPath();
+                this.ctx.moveTo(0, this.height);
+                for(let x=0; x<=this.width; x+=20) {
+                    let y = Math.</script></body></html>
